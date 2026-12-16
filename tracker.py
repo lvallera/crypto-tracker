@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+import alerts
 import charts
 import coingecko
 import history
@@ -124,6 +125,31 @@ def _resumo_carteira(carteira: dict) -> dict:
     return resumo
 
 
+def _mostrar_alertas(precos_atuais: dict, moeda_base: str) -> None:
+    """Compara os preços atuais com o último registado e mostra alertas."""
+    regras = alerts.listar()
+    if not regras:
+        return
+    print()
+    for regra in regras:
+        moeda = regra.get("moeda", "").lower()
+        try:
+            limiar = abs(float(regra.get("variacao_pct", 0)))
+        except (TypeError, ValueError):
+            continue
+        if limiar <= 0:
+            continue
+        anterior = history.ultimo_preco_registado(moeda, moeda_base)
+        info = precos_atuais.get(moeda, {}) if isinstance(precos_atuais, dict) else {}
+        atual = info.get(moeda_base)
+        if anterior is None or atual is None:
+            continue
+        variacao = ((float(atual) - anterior) / anterior) * 100
+        if abs(variacao) >= limiar:
+            print(f"⚠️  ALERTA: {moeda.upper()} variou {variacao:+.2f}% "
+                  f"(limiar de ±{limiar:.0f}%, último registado {anterior:,.2f})")
+
+
 def cmd_valor(args: argparse.Namespace) -> None:
     """Mostra o valor atual da carteira."""
     resumo = _resumo_carteira(portfolio.carregar())
@@ -131,6 +157,7 @@ def cmd_valor(args: argparse.Namespace) -> None:
         posicao = resumo["valores"][chave]
         print(f"  {chave.upper():>12}: {posicao['quantidade']} × {_fmt_valor(posicao['preco'], posicao['moeda'])} = {_fmt_valor(posicao['valor'], posicao['moeda'])}")
     print(f"\nVALOR TOTAL: {_fmt_valor(resumo['total'], resumo['moeda_base'])}")
+    _mostrar_alertas({chave: {resumo['moeda_base']: info['preco']} for chave, info in resumo['valores'].items()}, resumo['moeda_base'])
 
 
 def cmd_snapshot(args: argparse.Namespace) -> None:
@@ -174,6 +201,57 @@ def cmd_grafico(args: argparse.Namespace) -> None:
     print(f"Tipo: {descricao} | Dias: {args.dias} | Moeda de referência: {vs.upper()}")
 
 
+def cmd_converter(args: argparse.Namespace) -> None:
+    """Converte um valor entre duas moedas, à taxa de câmbio atual."""
+    try:
+        taxa = coingecko.taxa_conversao(args.origem, args.para)
+    except (ValueError, RuntimeError) as exc:
+        _erro(str(exc))
+        return
+    valor = float(args.valor)
+    print(f"{valor:,.2f} {args.origem.upper()} = {valor * taxa:,.2f} {args.para.upper()}")
+    print(f"Taxa: 1 {args.origem.upper()} = {taxa:.6f} {args.para.upper()}")
+
+
+def cmd_alertas(args: argparse.Namespace) -> None:
+    """Adiciona, remove ou lista regras de alerta de variação de preço."""
+    if args.adicionar:
+        moeda = args.adicionar[0]
+        try:
+            variacao = float(args.adicionar[1])
+        except ValueError:
+            _erro("A variação tem de ser um número (ex.: 5 ou 2.5).")
+            return
+        try:
+            alerts.adicionar(moeda, variacao)
+            print(f"Alerta adicionado: {moeda.upper()} varia ±{abs(variacao):.2f}%")
+        except (ValueError, RuntimeError) as exc:
+            _erro(str(exc))
+        return
+
+    if args.remover:
+        try:
+            if alerts.remover(args.remover):
+                print(f"Alerta removido: {args.remover.upper()}")
+            else:
+                print(f"Não havia alerta para '{args.remover}'.")
+        except (ValueError, RuntimeError) as exc:
+            _erro(str(exc))
+        return
+
+    regras = alerts.listar()
+    if not regras:
+        print("Sem regras de alerta configuradas.")
+        print("Adiciona com: python tracker.py alertas --adicionar <moeda> <variação_%>")
+        return
+
+    print("Regras de alerta:")
+    for regra in regras:
+        print(f"  {regra.get('moeda', '').upper():>12}: variação de ±{abs(float(regra.get('variacao_pct', 0))):.2f}%")
+    print()
+    print("Para verificar alertas, usa: python tracker.py valor")
+
+
 def criar_parser() -> argparse.ArgumentParser:
     """Cria e devolve o parser de argumentos da CLI."""
     parser = argparse.ArgumentParser(
@@ -208,6 +286,17 @@ def criar_parser() -> argparse.ArgumentParser:
     parser_grafico.add_argument("--dias", type=int, default=30, help="Número de dias de histórico.")
     parser_grafico.add_argument("--vs", default=None, help="Moeda de referência.")
     parser_grafico.set_defaults(func=cmd_grafico)
+
+    parser_converter = subparsers.add_parser("converter", help="Converte entre moedas (taxa de câmbio atual).")
+    parser_converter.add_argument("valor", type=float, help="Valor a converter.")
+    parser_converter.add_argument("origem", help="Moeda de origem (ex.: eur, usd, gbp).")
+    parser_converter.add_argument("para", help="Moeda de destino (ex.: usd, eur, jpy).")
+    parser_converter.set_defaults(func=cmd_converter)
+
+    parser_alertas = subparsers.add_parser("alertas", help="Adiciona, remove ou lista regras de alerta de variação de preço.")
+    parser_alertas.add_argument("--adicionar", nargs=2, metavar=("MOEDA", "VARIAÇÃO_%"), help="Adiciona um alerta (ex.: --adicionar bitcoin 5).")
+    parser_alertas.add_argument("--remover", metavar="MOEDA", help="Remove o alerta de uma moeda.")
+    parser_alertas.set_defaults(func=cmd_alertas)
 
     return parser
 

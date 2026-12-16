@@ -150,3 +150,25 @@ def moeda_info(moeda: str) -> Dict[str, Any]:
     if not isinstance(data, list) or not data:
         raise ValueError(f"A API não devolveu dados para '{moeda}'.")
     return data[0]
+
+
+def taxa_conversao(origem: str, destino: str) -> float:
+    """Devolve a taxa de câmbio atual entre duas moedas (ex.: eur -> usd)."""
+    origem = _identificador(origem)
+    destino = _identificador(destino)
+    if origem == destino:
+        return 1.0
+    if not origem or not destino:
+        raise ValueError("Moeda de origem e destino inválida.")
+
+    # A API devolve a taxa indirecta: usa uma moeda de referência (bitcoin)
+    # com as duas moedas de destino nos vs_currencies.
+    data = _pedido("/simple/price", params={"ids": "bitcoin", "vs_currencies": f"{origem},{destino}"})
+    try:
+        taxa_origem = float(data["bitcoin"][origem])
+        taxa_destino = float(data["bitcoin"][destino])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"A API não devolveu a taxa de câmbio '{origem}'/'{destino}'.") from exc
+    if taxa_origem == 0:
+        raise ValueError(f"Taxa de câmbio de '{origem}' indisponível.")
+    return taxa_destino / taxa_origem

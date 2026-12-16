@@ -132,3 +132,17 @@ def evolucao_por_moeda(moeda: str, moeda_base: str = "usd") -> List[Dict[str, An
         {"data_hora": row["data_hora"], "preco": row["preco"], "quantidade": row["quantidade"], "valor": row["valor"]}
         for row in rows
     ]
+
+
+def ultimo_preco_registado(moeda: str, moeda_base: str = "usd") -> float | None:
+    """Devolve o último preço registado para uma moeda, ou None se não existir."""
+    chave = "".join(c for c in str(moeda).lower().strip() if c.isalnum() or c in "._-")
+    with _ligar() as ligacao:
+        row = ligacao.execute(
+            """SELECT i.preco FROM itens i
+               JOIN snapshots s ON s.id = i.snapshot_id
+               WHERE i.moeda = ? AND UPPER(s.moeda_base) = ?
+               ORDER BY s.id DESC LIMIT 1""",
+            (chave, moeda_base.upper()),
+        ).fetchone()
+    return float(row["preco"]) if row else None

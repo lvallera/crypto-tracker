@@ -74,6 +74,30 @@ Mostra a evolução guardada:
 python tracker.py historico [--dias 30]
 ```
 
+### Conversão de moedas
+
+Converte entre moedas à taxa de câmbio atual (ex.: EUR/USD):
+
+```bash
+python tracker.py converter 100 eur usd
+python tracker.py converter 1000 gbp eur
+```
+
+### Alertas de variação de preço
+
+Adiciona regras de alerta: quando o preço de uma moeda variar mais do que
+um limiar percentual em relação ao último snapshot registado, um aviso
+aparece automaticamente ao consultares o valor da carteira.
+
+```bash
+python tracker.py alertas --adicionar bitcoin 5
+python tracker.py alertas --adicionar ethereum 3
+python tracker.py alertas
+python tracker.py alertas --remover bitcoin
+```
+
+Os alertas são verificados automaticamente quando usas `valor`.
+
 ### Gráficos
 
 ```bash
@@ -90,11 +114,12 @@ crypto-tracker/
 ├── tracker.py       # ponto de entrada (CLI)
 ├── coingecko.py     # cliente da API CoinGecko (rate limiting)
 ├── portfolio.py     # gestão da carteira (holdings + valores em tempo real)
+├── alerts.py        # regras de alertas de variação de preço
 ├── history.py       # persistência em SQLite (histórico de snapshots)
 ├── charts.py        # geração de gráficos com matplotlib
 ├── config.example.json  # exemplo de configuração
 ├── requirements.txt
-└── data/            # criado em tempo de execução (carteira.json + historico.db)
+└── data/            # criado em tempo de execução (carteira.json, alertas.json + historico.db)
 ```
 
 ## API
