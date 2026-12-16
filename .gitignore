@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+config.json
+data/
+charts/*.png
+.DS_Store
