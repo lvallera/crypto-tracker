@@ -15,6 +15,11 @@ def _normalizar_id(moeda: str) -> str:
     return "".join(caracter for caracter in str(moeda).lower().strip() if caracter.isalnum() or caracter in "._-")
 
 
+def _limpar_quantidade(quantidade: float) -> float:
+    """Remove ruído de vírgula flutuante (ex.: 0.05 + 0.1 = 0.15000000002)."""
+    return round(quantidade, 12)
+
+
 def carregar() -> Dict[str, Any]:
     """Carrega a carteira a partir do ficheiro JSON."""
     if FICHEIRO_CARTEIRA.exists():
@@ -43,9 +48,11 @@ def adicionar(moeda: str, quantidade: float) -> Dict[str, Any]:
     chave = _normalizar_id(moeda)
     carteira = carregar()
     if chave in carteira["holdings"]:
-        carteira["holdings"][chave]["quantidade"] += quantidade
+        carteira["holdings"][chave]["quantidade"] = _limpar_quantidade(
+            carteira["holdings"][chave]["quantidade"] + quantidade
+        )
     else:
-        carteira["holdings"][chave] = {"quantidade": quantidade}
+        carteira["holdings"][chave] = {"quantidade": _limpar_quantidade(quantidade)}
     guardar(carteira)
     return carteira
 
@@ -62,7 +69,7 @@ def remover(moeda: str, quantidade: float | None = None) -> Dict[str, Any]:
         quantidade_actual = carteira["holdings"][chave].get("quantidade", 0)
         if quantidade < 0 or quantidade > quantidade_actual:
             raise ValueError(f"Quantidade a remover inválida (disponível: {quantidade_actual}).")
-        restante = quantidade_actual - quantidade
+        restante = _limpar_quantidade(quantidade_actual - quantidade)
         if restante == 0:
             del carteira["holdings"][chave]
         else:
@@ -82,7 +89,7 @@ def total(carteira: Dict[str, Any], precos: Dict[str, Any], moeda_base: str = "u
     valores = {}
     total = 0.0
     for moeda_id, dados in holdings.items():
-        quantidade = float(dados.get("quantidade", 0) or 0)
+        quantidade = _limpar_quantidade(float(dados.get("quantidade", 0) or 0))
         info_preco = precos.get(moeda_id, {}).get(moeda_base) if isinstance(precos, dict) else None
         if info_preco is None:
             continue

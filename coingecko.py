@@ -43,41 +43,85 @@ _MIN_INTERVALO = float(_CONFIG.get("rate_limit", {}).get("min_interval_seconds",
 _MOEDA_BASE = str(_CONFIG.get("moeda_base", "usd")).lower()
 MOEDA_BASE = _MOEDA_BASE  # exposição pública da moeda de referência
 
-_ultimo_pedido_em_segundos = 0.0
+FICHEIRO_ESTADO = PASTA_RAIZ / "data" / ".estado_pedidos"
+_MAX_TENTATIVAS = 4
+_ESPERA_BASE_429 = 5.0  # segundos de espera base quando a API devolve 429
+
+
+def _ler_ultimo_pedido() -> float:
+    """Devolve a hora (epoch) do último pedido, partilhada entre processos."""
+    try:
+        return float(FICHEIRO_ESTADO.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 0.0
+
+
+def _registar_pedido(agora: float) -> None:
+    """Guarda a hora do último pedido para o partilhar entre processos."""
+    try:
+        FICHEIRO_ESTADO.parent.mkdir(parents=True, exist_ok=True)
+        FICHEIRO_ESTADO.write_text(f"{agora:.6f}", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _esperar_rate_limit() -> None:
-    """Impede pedidos mais rápidos do que o intervalo mínimo definido."""
-    global _ultimo_pedido_em_segundos
-    agora = time.monotonic()
-    decorrido = agora - _ultimo_pedido_em_segundos
-    if _ultimo_pedido_em_segundos > 0 and decorrido < _MIN_INTERVALO:
+    """Impede pedidos mais rápidos do que o intervalo mínimo definido.
+
+    A hora do último pedido é guardada num ficheiro em data/ para que o
+    limite se aplique também entre execuções sucessivas do CLI (processos
+    distintos), e não apenas dentro de cada processo.
+    """
+    agora = time.time()
+    ultimo = _ler_ultimo_pedido()
+    if ultimo > agora:  # relógio ajustado para trás: assume intervalo já decorrido
+        ultimo = agora
+    decorrido = agora - ultimo
+    if ultimo > 0 and decorrido < _MIN_INTERVALO:
         time.sleep(_MIN_INTERVALO - decorrido)
-    _ultimo_pedido_em_segundos = time.monotonic()
+        agora = time.time()
+    _registar_pedido(agora)
+
+
+def _tempo_de_espera(resposta: Any, tentativa: int) -> float:
+    """Quanto esperar antes de repetir um pedido que recebeu um 429."""
+    cabecalho = resposta.headers.get("Retry-After", "")
+    if cabecalho.strip().isdigit():
+        return float(cabecalho.strip())
+    # espera progressiva: 5s, 10s, 15s — para não abusar da API
+    return _ESPERA_BASE_429 * tentativa
 
 
 def _pedido(caminho: str, params: Union[Dict[str, Any], None] = None) -> Any:
-    """Faz um pedido à API com rate limiting e gestão de erros."""
-    _esperar_rate_limit()
+    """Faz um pedido à API com rate limiting e retentativas em caso de 429."""
     url = f"{_BASE_URL}/{caminho.lstrip('/')}"
     headers = {"Accept": "application/json"}
     if _API_KEY:
         headers["x-cg-demo-api-key"] = _API_KEY
 
-    try:
-        resposta = requests.get(url, params=params, headers=headers, timeout=10)
-    except requests.RequestException as exc:
-        raise RuntimeError(f"Erro de ligação à API: {exc}") from exc
+    for tentativa in range(1, _MAX_TENTATIVAS + 1):
+        _esperar_rate_limit()
+        try:
+            resposta = requests.get(url, params=params, headers=headers, timeout=10)
+        except requests.RequestException as exc:
+            raise RuntimeError(f"Erro de ligação à API: {exc}") from exc
 
-    if resposta.status_code == 429:
-        raise RuntimeError("Rate limit atingido. Tente novamente em alguns segundos.")
-    if resposta.status_code != 200:
-        raise RuntimeError(f"API devolveu erro {resposta.status_code}: {resposta.text}")
+        if resposta.status_code == 200:
+            try:
+                return resposta.json()
+            except ValueError as exc:
+                raise RuntimeError("A API devolveu uma resposta não-JSON.") from exc
 
-    try:
-        return resposta.json()
-    except ValueError as exc:
-        raise RuntimeError("A API devolveu uma resposta não-JSON.") from exc
+        if resposta.status_code == 429:
+            # Rate limit atingido: espera (com progressão) e tenta de novo.
+            espera = _tempo_de_espera(resposta, tentativa)
+            print(f"Rate limit da API atingido; a tentar novamente em {espera:.0f}s…")
+            time.sleep(espera)
+            continue
+
+        raise RuntimeError(f"API devolveu erro {resposta.status_code}: {resposta.text[:300]}")
+
+    raise RuntimeError("Rate limit da API excedido: número máximo de tentativas atingido.")
 
 
 def _identificador(texto: str) -> str:
