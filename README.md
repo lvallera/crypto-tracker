@@ -29,7 +29,7 @@ Copia o exemplo de configuração e ajusta-o:
 cp config.example.json config.json
 ```
 
-No `config.json` podes defining:
+No `config.json` podes definir:
 
 - **`base_url`**: para uso da API demo da CoinGecko (rate limit baixo, sem chave)
 - **`api_key`**: se tiveres uma chave gratuita da CoinGecko
@@ -37,6 +37,15 @@ No `config.json` podes defining:
 - **`moeda_base`**: moeda de referência para conversões (ex: `eur`, `usd`, `gbp`)
 
 ## Uso
+
+### Tour guiado
+
+Para uma demonstração interativa de todas as funcionalidades:
+
+```bash
+./demo.sh           # tour interativo (pausa entre passos)
+./demo.sh --rapido  # mostra tudo de uma vez, sem pausas
+```
 
 ### Preços atuais
 
